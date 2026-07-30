@@ -1,0 +1,1 @@
+{"state": "Delaware", "counties": 3, "total_deaths": 4993, "increasing": 0, "decreasing": 3, "suppressed": 0, "entries": [{"n": "New Castle", "f": "10003", "d": 2812, "dc": -24.1, "sp": false}, {"n": "Sussex", "f": "10005", "d": 1122, "dc": -31.5, "sp": false}, {"n": "Kent", "f": "10001", "d": 1059, "dc": -14.7, "sp": false}]}

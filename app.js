@@ -7,7 +7,8 @@ const DATA_BASE = "data/";
 let mode = "search";
 let currentDetail = null;
 let indexCache = {};
-let stateFileCache = {};
+let request = 0;
+
 
 function changeBadgeClass(dc, sp) {
     if (sp) return "change-sup";
@@ -26,8 +27,7 @@ function changeBigClass(dc) {
 
 function fmtDeaths(n) {
     if (n === null || n === undefined) return "Suppressed";
-    if (n >= 1000) return (n / 1000).toFixed(1) + "K";
-    return n.toLocaleString();
+    return n.toLocaleString("en-US");
 }
 
 function fmtChange(dc) {
@@ -36,15 +36,9 @@ function fmtChange(dc) {
     return sign + dc.toFixed(1) + "%";
 }
 
-function fmtCount(n) {
-    if (n === null || n === undefined) return "?";
-    if (Math.abs(n) >= 1000000) return (n / 1000000).toFixed(1) + "M";
-    if (Math.abs(n) >= 1000) return (n / 1000).toFixed(1) + "K";
-    return n.toLocaleString();
-}
-
 // --- UI Mode ---
 function setMode(m) {
+    if (mode !== m) hideDetail();
     mode = m;
     document.getElementById("mode-search").classList.toggle("active", m === "search");
     document.getElementById("mode-state").classList.toggle("active", m === "state");
@@ -59,6 +53,8 @@ function setMode(m) {
 
 // --- Search ---
 function handleSearch() {
+    const token = ++request;
+    hideDetail();
     const q = document.getElementById("search-input").value.trim();
     const container = document.getElementById("search-results");
     if (q.length === 0) { container.innerHTML = ""; return; }
@@ -74,8 +70,10 @@ function handleSearch() {
     container.innerHTML = '<div class="loading">Loading...</div>';
     fetchJson(`${DATA_BASE}index/${key}.json`).then(data => {
         indexCache[key] = data;
+        if (token !== request) return;
         renderSearchResults(searchIndex(data, q), container);
     }).catch(() => {
+        if (token !== request) return;
         container.innerHTML = '<div class="no-results">No data for this letter.</div>';
     });
 }
@@ -109,52 +107,12 @@ function loadStates() {
     const container = document.getElementById("state-list");
     container.innerHTML = '<div class="loading">Loading...</div>';
 
-    fetchJson(`${DATA_BASE}summary.json`).then(async () => {
-        const stateMap = new Map();
-        const letters = "abcdefghijklmnopqrstuvwxyz".split("");
-
-        for (const l of letters) {
-            try {
-                const entries = await fetchJson(`${DATA_BASE}index/${l}.json`);
-                if (!indexCache[l]) indexCache[l] = entries;
-                for (const e of entries) {
-                    if (!stateMap.has(e.s)) {
-                        stateMap.set(e.s, { counties: 0, totalDeaths: 0, suppressed: 0 });
-                    }
-                    const st = stateMap.get(e.s);
-                    st.counties++;
-                    st.totalDeaths += (e.d || 0);
-                    if (e.sp) st.suppressed++;
-                }
-            } catch (e) {}
-        }
-
-        try {
-            const entries = await fetchJson(`${DATA_BASE}index/other.json`);
-            if (!indexCache["other"]) indexCache["other"] = entries;
-            for (const e of entries) {
-                if (!stateMap.has(e.s)) {
-                    stateMap.set(e.s, { counties: 0, totalDeaths: 0, suppressed: 0 });
-                }
-                const st = stateMap.get(e.s);
-                st.counties++;
-                st.totalDeaths += (e.d || 0);
-                if (e.sp) st.suppressed++;
-            }
-        } catch (e) {}
-
-        const states = Array.from(stateMap.entries()).map(([name, info]) => ({
-            name, counties: info.counties, totalDeaths: info.totalDeaths,
-            suppressed: info.suppressed
-        }));
-        states.sort((a, b) => a.name.localeCompare(b.name));
-
+    fetchJson(`${DATA_BASE}summary.json`).then(({states}) => {
         container.innerHTML = states.map(st => {
             return `<div class="state-card" onclick="showStateCounties('${esc(st.name)}')">
                 <div class="st-name">${esc(st.name)}</div>
                 <div class="st-stats">
                     <span>${st.counties} counties</span>
-                    <span>${fmtDeaths(st.totalDeaths)} deaths</span>
                     ${st.suppressed > 0 ? `<span>${st.suppressed} suppressed</span>` : ''}
                 </div>
             </div>`;
@@ -176,7 +134,7 @@ function showStateCounties(stateName) {
         container.innerHTML = `
             <div style="margin-bottom:14px">
                 <button class="back" onclick="backToStates()">← Back to all states</button>
-                <h3 style="display:inline;margin-left:10px">${esc(stateName)} — ${counties.length} counties, ${fmtDeaths(data.total_deaths)} deaths (2024)</h3>
+                <h3 style="display:inline;margin-left:10px">${esc(stateName)} — ${counties.length} counties (2024)</h3>
             </div>
             ${counties.map(e => {
                 const cls = changeBadgeClass(e.dc, e.sp);
@@ -204,7 +162,9 @@ function backToStates() {
 
 // --- Detail ---
 async function showDetail(fips) {
-    const prefix = md5(fips.toLowerCase()).substring(0, 2);
+    const token = ++request;
+    if (mode !== "search") setMode("search");
+    const prefix = countyShard(fips);
     const panel = document.getElementById("detail-panel");
     panel.innerHTML = '<div class="loading">Loading...</div>';
     panel.classList.add("active");
@@ -215,11 +175,13 @@ async function showDetail(fips) {
 
     try {
         const shard = await fetchJson(`${DATA_BASE}detail/${prefix}.json`);
+        if (token !== request) return;
         const d = shard[fips];
         if (!d) { panel.innerHTML = '<div class="no-results">County not found.</div>'; return; }
         currentDetail = d;
         renderDetail(d);
     } catch (e) {
+        if (token !== request) return;
         panel.innerHTML = '<div class="no-results">Could not load county data.</div>';
     }
 }
@@ -227,136 +189,23 @@ async function showDetail(fips) {
 function renderDetail(d) {
     const panel = document.getElementById("detail-panel");
     const changeCls = changeBigClass(d.dc);
-    const changeIcon = d.dc !== null && d.dc > 0 ? "↗" : d.dc !== null && d.dc < 0 ? "↘" : "→";
 
-    // Yearly trend
-    const years = Object.keys(d.yr || {}).sort();
-    // Use full years only (2020-2024) for chart
-    const chartYears = years.filter(y => d.yr[y] && d.yr[y].m >= 10);  // full or mostly-full years
-    const displayYears = years;
-
-    // Get max for bar scaling
-    let maxDeaths = 0;
-    for (const y of chartYears) {
-        const yd = d.yr[y].d;
-        if (yd !== null && yd !== undefined && yd > maxDeaths) maxDeaths = yd;
-    }
-    if (maxDeaths === 0) maxDeaths = 10; // fallback for all-suppressed
-
-    // All-time total (full years)
-    const allTime = d.at || 0;
-    const deaths2024 = d.d;
-    const pctChange = d.dc;
-    const allSuppressed = d.sp;
-
-    // Count suppressed years
-    let suppressedYearCount = 0;
-    for (const y of displayYears) {
-        if (d.yr[y] && d.yr[y].as) suppressedYearCount++;
-    }
-
+    const years = Object.keys(d.december).sort();
     panel.innerHTML = `
         <button class="back" onclick="hideDetail()">← Back to search</button>
         <h2>${esc(d.n)}, ${esc(d.s)}</h2>
-        <div class="subtitle">Drug overdose deaths — provisional CDC data</div>
-
-        ${allSuppressed ? `<div class="suppression-note">
-            ⚠ <b>Data suppressed.</b> All monthly counts for 2024 were below 10 deaths. 
-            Per NCHS confidentiality standards, exact counts are not published for this county.
-            The total is fewer than 120 deaths per year (<10/month × 12 months).
-        </div>` : ''}
-
-        ${!allSuppressed && suppressedYearCount > 0 ? `<div class="suppression-note" style="background:#1a1a2e;border-color:var(--surface2);color:var(--text2)">
-            ℹ Some years have suppressed counts (fewer than 10 deaths per month). 
-            Year-over-year comparisons may be imprecise for counties with low death counts.
-        </div>` : ''}
-
+        <div class="subtitle">County code ${esc(d.f)} · Provisional deaths by residence</div>
         <div class="stats-grid">
-            <div class="stat-card">
-                <div class="big">${allSuppressed ? '&lt;120' : fmtDeaths(deaths2024)}</div>
-                <div class="small">2024 Drug Overdose Deaths</div>
-            </div>
-            <div class="stat-card">
-                <div class="big ${changeCls}">${changeIcon} ${fmtChange(pctChange)}</div>
-                <div class="small">Change 2023 → 2024</div>
-            </div>
-            <div class="stat-card">
-                <div class="big">${fmtCount(allTime)}</div>
-                <div class="small">Total Deaths (2020–2024)</div>
-            </div>
-            <div class="stat-card">
-                <div class="big">${Math.round((deaths2024 || 0) / 365 * 100000)}</div>
-                <div class="small">Deaths per 100K (2024 est.)</div>
-            </div>
+            <div class="stat-card"><div class="big">${fmtDeaths(d.d)}</div><div class="small">2024 overdose deaths</div></div>
+            <div class="stat-card"><div class="big ${changeCls}">${fmtChange(d.dc)}</div><div class="small">2023 to 2024</div></div>
         </div>
-
         <div class="section">
-            <h3>Yearly Trend</h3>
-            <div class="trend-chart">
-                ${displayYears.map(y => {
-                    const yr = d.yr[y];
-                    if (!yr) return '';
-                    const deaths = yr.d;
-                    const isSuppressed = yr.as;
-                    const h = isSuppressed ? 20 : Math.max((deaths || 0) / maxDeaths * 140, 4);
-                    const barCls = isSuppressed ? 'trend-bar suppressed' : 'trend-bar';
-                    const label = isSuppressed ? 'Suppressed' : fmtDeaths(deaths);
-                    return `<div class="trend-bar-wrap">
-                        <div class="${barCls}" style="height:${h}px;background:${isSuppressed ? 'transparent' : 'var(--accent)'}" title="${y}: ${label}"></div>
-                        <div class="trend-num">${label}</div>
-                        <div class="trend-label">${y}</div>
-                    </div>`;
-                }).join('')}
-            </div>
-        </div>
-
-        <div class="section">
-            <h3>Year-by-Year Detail</h3>
-            <table class="yr-table">
-                <thead>
-                    <tr><th>Year</th><th>Deaths</th><th>Suppressed Months</th><th>Status</th></tr>
-                </thead>
-                <tbody>
-                    ${displayYears.map(y => {
-                        const yr = d.yr[y];
-                        if (!yr) return '';
-                        let status = '';
-                        if (yr.as) status = '<span class="sup-note">All suppressed</span>';
-                        else if (yr.s > 0) status = `<span class="sup-note">${yr.s} month${yr.s > 1 ? 's' : ''} suppressed</span>`;
-                        else status = 'Complete';
-                        return `<tr>
-                            <td>${y}</td>
-                            <td>${yr.as ? '—' : fmtCount(yr.d)}</td>
-                            <td>${yr.s}</td>
-                            <td>${status}</td>
-                        </tr>`;
-                    }).join('')}
-                </tbody>
-            </table>
-            ${displayYears.includes('2025') ? `<p style="font-size:0.75em;color:var(--text2);margin-top:6px">2025 data is partial (through ${d.yr['2025'] ? d.yr['2025'].m : '?'} months).</p>` : ''}
-        </div>
-
-        <div class="section">
-            <h3>About This Data</h3>
-            <p style="font-size:0.85em;color:var(--text2)">
-                Provisional drug overdose death counts from the CDC National Center for Health Statistics 
-                (NCHS) Vital Statistics Rapid Release (VSRR) program. Data is county-level, updated monthly, 
-                and subject to revision as death investigations are completed.
-            </p>
-            <p style="font-size:0.85em;color:var(--text2);margin-top:8px">
-                <b>Suppression:</b> Monthly counts between 1-9 are suppressed in accordance with NCHS 
-                confidentiality standards. When all 12 months in a year are suppressed, the annual total 
-                is fewer than 120 deaths. Suppressed months are treated as zero in annual totals, so 
-                actual deaths may be higher than shown for counties with partial suppression.
-            </p>
-            <p style="font-size:0.85em;color:var(--text2);margin-top:8px">
-                <b>2024 vs 2023 comparison</b> uses full-year provisional data. 2025 data (partial year) 
-                is shown in the detail table but excluded from primary year-over-year comparisons.
-                A percentage of records remain pending investigation — counts may be revised upward 
-                as investigations conclude.
-            </p>
-        </div>
-    `;
+          <h3>12 months ending December</h3>
+          <table class="yr-table"><thead><tr><th>Year</th><th>Deaths</th></tr></thead>
+          <tbody>${years.map(y => `<tr><td>${y}</td><td>${fmtDeaths(d.december[y])}</td></tr>`).join('')}</tbody></table>
+          <p>CDC suppresses counts of 1–9. No percentage change is shown with a suppressed count or a zero baseline. Provisional counts may be incomplete and may change after investigation.</p>
+          ${['51005','51019'].includes(d.f) ? '<p>CDC lists two names with the same code and matching annual counts. They are shown once, not added together.</p>' : ''}
+        </div>`;
 }
 
 function hideDetail() {
@@ -366,9 +215,14 @@ function hideDetail() {
 
 // --- Utilities ---
 async function fetchJson(url) {
-    const resp = await fetch(url);
+    const resp = await fetch(url + "?december=1");
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    return resp.json();
+    const data = await resp.json();
+    const items = Array.isArray(data) ? data : data.entries;
+    if ((items && items.some(e => e.period !== "Dec")) || (!items && !data.states && !Object.values(data).every(e => e.december))) {
+        throw new Error("Unexpected period");
+    }
+    return data;
 }
 
 function esc(s) {
@@ -376,8 +230,26 @@ function esc(s) {
     return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-// MD5 implementation (pure JS, for FIPS → shard prefix mapping)
-function md5(A){function B(B,C){return B<<C|B>>>32-C}function C(B,C){var D,E,F,G,H;F=2147483648&B,G=2147483648&C;D=1073741824&B,E=1073741824&C;H=(1073741823&B)+(1073741823&C);return D&E?H^2147483648^F^G:D|E?1073741824&H?H^3221225472^F^G:H^1073741824^F^G:H^F^G}function D(A,D,E,F,G,H,I){A=C(A,C(C(function(B,C,D){return B&C|~B&D}(D,E,F),G),I));return C(B(A,H),D)}function E(A,D,E,F,G,H,I){A=C(A,C(C(function(B,C,D){return B&D|C&~D}(D,E,F),G),I));return C(B(A,H),D)}function F(A,D,E,F,G,H,I){A=C(A,C(C(function(B,C,D){return B^C^D}(D,E,F),G),I));return C(B(A,H),D)}function G(A,D,E,F,G,H,I){A=C(A,C(C(function(B,C,D){return C^(B|~D)}(D,E,F),G),I));return C(B(A,H),D)}function H(A){var B,D=A.length,E=D+8,F=(E-E%64)/64,G=16*(F+1),H=Array(G-1),I=0,J=0;while(J<D)B=(J-J%4)/4,I=J%4*8,H[B]=H[B]|A.charCodeAt(J)<<I,J++;B=(J-J%4)/4;I=J%4*8;H[B]=H[B]|128<<I;H[G-2]=D<<3;H[G-1]=D>>>29;return H}function I(A){var B,C,D="",E="";for(C=0;C<=3;C++)B=A>>>8*C&255,E="0"+B.toString(16),D=D+E.substr(E.length-2,2);return D}var J=Array(),K,L,M,N,O,P,Q,R,S,T=7,U=12,V=17,W=22,X=5,Y=9,Z=13,$=14,_=4,a=11,b=16,c=23,d=6,e=10,f=15,g=21;A=function(A){for(var A=A.replace(/\r\n/g,"\n"),B="",C=0;C<A.length;C++){var D=A.charCodeAt(C);D<128?B+=String.fromCharCode(D):D>127&&D<2048?(B+=String.fromCharCode(D>>6|192),B+=String.fromCharCode(63&D|128)):(B+=String.fromCharCode(D>>12|224),B+=String.fromCharCode(D>>6&63|128),B+=String.fromCharCode(63&D|128))}return B}(A);J=H(A);P=1732584193;Q=4023233417;R=2562383102;S=271733878;for(K=0;K<J.length;K+=16){L=P;M=Q;N=R;O=S;P=D(P,Q,R,S,J[K+0],T,3614090360);S=D(S,P,Q,R,J[K+1],U,3905402710);R=D(R,S,P,Q,J[K+2],V,606105819);Q=D(Q,R,S,P,J[K+3],W,3250441966);P=D(P,Q,R,S,J[K+4],T,4118548399);S=D(S,P,Q,R,J[K+5],U,1200080426);R=D(R,S,P,Q,J[K+6],V,2821735955);Q=D(Q,R,S,P,J[K+7],W,4249261313);P=D(P,Q,R,S,J[K+8],T,1770035416);S=D(S,P,Q,R,J[K+9],U,2336552879);R=D(R,S,P,Q,J[K+10],V,4294925233);Q=D(Q,R,S,P,J[K+11],W,2304563134);P=D(P,Q,R,S,J[K+12],T,1804603682);S=D(S,P,Q,R,J[K+13],U,4254626195);R=D(R,S,P,Q,J[K+14],V,2792965006);Q=D(Q,R,S,P,J[K+15],W,1236535329);P=E(P,Q,R,S,J[K+1],X,4129170786);S=E(S,P,Q,R,J[K+6],Y,3225465664);R=E(R,S,P,Q,J[K+11],Z,643717713);Q=E(Q,R,S,P,J[K+0],$,3921069994);P=E(P,Q,R,S,J[K+5],X,3593408605);S=E(S,P,Q,R,J[K+10],Y,38016083);R=E(R,S,P,Q,J[K+15],Z,3634488961);Q=E(Q,R,S,P,J[K+4],$,3889429448);P=E(P,Q,R,S,J[K+9],X,568446438);S=E(S,P,Q,R,J[K+14],Y,3275163606);R=E(R,S,P,Q,J[K+3],Z,4107603335);Q=E(Q,R,S,P,J[K+8],$,1163531501);P=E(P,Q,R,S,J[K+13],X,2850285829);S=E(S,P,Q,R,J[K+2],Y,4243563512);R=E(R,S,P,Q,J[K+7],Z,1735328473);Q=E(Q,R,S,P,J[K+12],$,2368359562);P=F(P,Q,R,S,J[K+5],_,4294588738);S=F(S,P,Q,R,J[K+8],a,2272392833);R=F(R,S,P,Q,J[K+11],b,1839030562);Q=F(Q,R,S,P,J[K+14],c,4259657740);P=F(P,Q,R,S,J[K+1],_,2763975236);S=F(S,P,Q,R,J[K+4],a,1272893353);R=F(R,S,P,Q,J[K+7],b,4139469664);Q=F(Q,R,S,P,J[K+10],c,3200236656);P=F(P,Q,R,S,J[K+13],_,681279174);S=F(S,P,Q,R,J[K+0],a,3936430074);R=F(R,S,P,Q,J[K+3],b,3572445317);Q=F(Q,R,S,P,J[K+6],c,76029189);P=F(P,Q,R,S,J[K+9],_,3654602809);S=F(S,P,Q,R,J[K+12],a,3873151461);R=F(R,S,P,Q,J[K+15],b,530742520);Q=F(Q,R,S,P,J[K+2],c,3299628645);P=G(P,Q,R,S,J[K+0],d,4096336452);S=G(S,P,Q,R,J[K+7],e,1126891415);R=G(R,S,P,Q,J[K+14],f,2878612391);Q=G(Q,R,S,P,J[K+5],g,4237533241);P=G(P,Q,R,S,J[K+12],d,1700485571);S=G(S,P,Q,R,J[K+3],e,2399980690);R=G(R,S,P,Q,J[K+10],f,4293915773);Q=G(Q,R,S,P,J[K+1],g,2240044497);P=G(P,Q,R,S,J[K+8],d,1873313359);S=G(S,P,Q,R,J[K+15],e,4264355552);R=G(R,S,P,Q,J[K+6],f,2734768916);Q=G(Q,R,S,P,J[K+13],g,1309151649);P=G(P,Q,R,S,J[K+4],d,4149444226);S=G(S,P,Q,R,J[K+11],e,3174756917);R=G(R,S,P,Q,J[K+2],f,718787259);Q=G(Q,R,S,P,J[K+9],g,3951481745);P=C(P,L);Q=C(Q,M);R=C(R,N);S=C(S,O)}return(I(P)+I(Q)+I(R)+I(S)).toLowerCase()};
+// First MD5 byte for a five-digit ASCII county FIPS. One padded block.
+// Compared with every generated detail key by scripts/check_county_routes.py.
+function countyShard(fips) {
+    if (!/^\d{5}$/.test(fips)) throw new Error('Expected a five-digit county code');
+    const words = new Int32Array(16);
+    for (let i = 0; i < 5; i++) words[i >> 2] |= fips.charCodeAt(i) << (8 * (i % 4));
+    words[1] |= 0x8000;
+    words[14] = 40;
+    const shifts = [7,12,17,22, 5,9,14,20, 4,11,16,23, 6,10,15,21];
+    let a = 0x67452301, b = 0xefcdab89, c = 0x98badcfe, d = 0x10325476;
+    for (let i = 0; i < 64; i++) {
+        const round = i >> 4;
+        const k = [i, 5*i+1, 3*i+5, 7*i][round] % 16;
+        const f = [(b & c) | (~b & d), (b & d) | (c & ~d), b ^ c ^ d, c ^ (b | ~d)][round];
+        const sum = (a + f + words[k] + Math.floor(2**32 * Math.abs(Math.sin(i+1)))) | 0;
+        const s = shifts[4*round + i%4];
+        [a,b,c,d] = [d, (b + ((sum << s) | (sum >>> (32-s)))) | 0, b, c];
+    }
+    return ((a + 0x67452301) & 255).toString(16).padStart(2, '0');
+}
 
 // Init
 setMode("search");

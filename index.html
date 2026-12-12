@@ -307,7 +307,7 @@ footer a:hover { text-decoration: underline; }
 
 <header>
   <h1>Drug Overdose Deaths by County</h1>
-  <p>Provisional county-level drug overdose death counts from the CDC — 2020 to 2024</p>
+  <p>Provisional county-level drug overdose death counts by residence · 2020–2024 · CDC snapshot July 5, 2026</p>
   <nav>
     <button id="mode-search" class="active" onclick="setMode('search')">Search County</button>
     <button id="mode-state" onclick="setMode('state')">Browse by State</button>
@@ -315,6 +315,7 @@ footer a:hover { text-decoration: underline; }
 </header>
 
 <main>
+  <p style="margin-bottom:1em"><strong>Correction, December 12, 2026:</strong> Earlier versions added overlapping 12-month counts and displayed an invalid rate. Discard those figures. Each year now uses only the CDC count for the 12 months ending in December. No population rate is shown.</p>
   <section id="search-section" class="active">
     <input type="text" id="search-input" placeholder="Type a county name..." oninput="handleSearch()" autofocus>
     <div id="search-results"></div>
@@ -330,10 +331,11 @@ footer a:hover { text-decoration: underline; }
 
 <footer>
   Data: <a href="https://data.cdc.gov/NCHS/VSRR-Provisional-County-Level-Drug-Overdose-Death-/gb4e-yj24" target="_blank">CDC NCHS VSRR Provisional Drug Overdose Death Counts</a>.
-  Monthly counts below 10 are suppressed per NCHS confidentiality standards.
+  Counts of 1–9 are suppressed per NCHS confidentiality standards.
   <br>This tool is not affiliated with the CDC. <a href="https://github.com/GreatTombProductions/drug-overdose/issues" target="_blank">Report an issue</a>
 </footer>
 
-<script src="app.js"></script>
+<script src="app.js?v=county2"></script>
+<br><span style="font-size:0.85em">&#8226;</span> <a href="https://github.com/GreatTombProductions/quest-board/issues/new?title=drug-overdose%3A%20%5Bbrief%20description%5D&labels=feedback%2Cdrug-overdose" target="_blank" rel="noopener" style="color:var(--text2)">Found an issue or have feedback?</a>
 </body>
 </html>

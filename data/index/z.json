@@ -1,1 +1,1 @@
-[{"n": "Zapata", "s": "Texas", "f": "48505", "d": null, "dc": null, "sp": true}, {"n": "Zavala", "s": "Texas", "f": "48507", "d": null, "dc": null, "sp": true}, {"n": "Ziebach", "s": "South Dakota", "f": "46137", "d": 0, "dc": null, "sp": false}]
+[{"f": "48505", "n": "Zapata", "s": "Texas", "d": null, "dc": null, "sp": true, "period": "Dec"}, {"f": "48507", "n": "Zavala", "s": "Texas", "d": null, "dc": null, "sp": true, "period": "Dec"}, {"f": "46137", "n": "Ziebach", "s": "South Dakota", "d": 0, "dc": null, "sp": false, "period": "Dec"}]
